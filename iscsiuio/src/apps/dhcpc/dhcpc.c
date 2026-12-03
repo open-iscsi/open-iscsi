@@ -209,30 +209,59 @@ static u8_t parse_options(struct dhcpc_state *s, u8_t *optptr, int len)
 	u8_t type = 0;
 
 	while (optptr < end) {
-		switch (*optptr) {
-		case DHCP_OPTION_SUBNET_MASK:
-			memcpy(s->netmask, optptr + 2, 4);
-			break;
-		case DHCP_OPTION_ROUTER:
-			memcpy(s->default_router, optptr + 2, 4);
-			break;
-		case DHCP_OPTION_DNS_SERVER:
-			memcpy(s->dnsaddr, optptr + 2, 4);
-			break;
-		case DHCP_OPTION_MSG_TYPE:
-			type = *(optptr + 2);
-			break;
-		case DHCP_OPTION_SERVER_ID:
-			memcpy(s->serverid, optptr + 2, 4);
-			break;
-		case DHCP_OPTION_LEASE_TIME:
-			memcpy(s->lease_time, optptr + 2, 4);
-			break;
-		case DHCP_OPTION_END:
+		u8_t optlen;
+
+		/*  The end option is a single byte with no length field */
+		if (*optptr == DHCP_OPTION_END)
 			return type;
+
+		/*  Every other option needs at least the two byte
+		 *  code and length header */
+		if (end - optptr < 2) {
+			ILOG_WARN("DHCP: truncated option header");
+			break;
 		}
 
-		optptr += optptr[1] + 2;
+		optlen = optptr[1];
+
+		/*  The declared option length must fit in the received
+		 *  message, the option data is otherwise only partially
+		 *  present and reading it would run past the end of
+		 *  the packet buffer */
+		if (optptr + 2 + optlen > end) {
+			ILOG_WARN("DHCP: option %d length %d exceeds remaining message",
+				  *optptr, optlen);
+			break;
+		}
+
+		switch (*optptr) {
+		case DHCP_OPTION_SUBNET_MASK:
+			if (optlen >= 4)
+				memcpy(s->netmask, optptr + 2, 4);
+			break;
+		case DHCP_OPTION_ROUTER:
+			if (optlen >= 4)
+				memcpy(s->default_router, optptr + 2, 4);
+			break;
+		case DHCP_OPTION_DNS_SERVER:
+			if (optlen >= 4)
+				memcpy(s->dnsaddr, optptr + 2, 4);
+			break;
+		case DHCP_OPTION_MSG_TYPE:
+			if (optlen >= 1)
+				type = *(optptr + 2);
+			break;
+		case DHCP_OPTION_SERVER_ID:
+			if (optlen >= 4)
+				memcpy(s->serverid, optptr + 2, 4);
+			break;
+		case DHCP_OPTION_LEASE_TIME:
+			if (optlen >= 4)
+				memcpy(s->lease_time, optptr + 2, 4);
+			break;
+		}
+
+		optptr += optlen + 2;
 	}
 	return type;
 }
@@ -241,12 +270,23 @@ static u8_t parse_options(struct dhcpc_state *s, u8_t *optptr, int len)
 static u8_t parse_msg(struct dhcpc_state *s)
 {
 	struct dhcp_msg *m = (struct dhcp_msg *)s->ustack->uip_appdata;
+	u16_t datalen = uip_datalen(s->ustack);
+
+	/*  Drop messages too short to hold the fixed DHCP header and
+	 *  the magic cookie, any field access or option parsing would
+	 *  otherwise read beyond the received data */
+	if (datalen < DHCP_MSG_LEN + 4)
+		return 0;
 
 	if (m->op == DHCP_REPLY &&
 	    memcmp(m->xid, xid, sizeof(xid)) == 0 &&
 	    memcmp(m->chaddr, s->mac_addr, s->mac_len) == 0) {
 		memcpy(s->ipaddr, m->yiaddr, 4);
-		return parse_options(s, &m->options[4], uip_datalen(s->ustack));
+		/*  The options start behind the fixed header and the
+		 *  magic cookie, only pass the length of the actual
+		 *  option data to the parser */
+		return parse_options(s, &m->options[4],
+				     datalen - DHCP_MSG_LEN - 4);
 	}
 	return 0;
 }
