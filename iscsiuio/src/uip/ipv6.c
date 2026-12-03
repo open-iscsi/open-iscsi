@@ -964,8 +964,6 @@ static void ipv6_icmp_process_prefix(struct ipv6_context *context,
 
 static void ipv6_icmp_handle_nd_adv(struct ipv6_context *context)
 {
-	struct eth_hdr *eth =
-			(struct eth_hdr *)context->ustack->data_link_layer;
 	struct ipv6_hdr *ipv6 =
 			(struct ipv6_hdr *)context->ustack->network_layer;
 	struct icmpv6_hdr *icmp = (struct icmpv6_hdr *)((u8_t *)ipv6 +
@@ -973,6 +971,7 @@ static void ipv6_icmp_handle_nd_adv(struct ipv6_context *context)
 	struct icmpv6_opt_link_addr *link_opt =
 			(struct icmpv6_opt_link_addr *)((u8_t *)icmp +
 			sizeof(struct icmpv6_hdr) + sizeof(struct ipv6_addr));
+	u16_t plen = HOST_TO_NET16(ipv6->ipv6_plen);
 	struct ipv6_addr *tar_addr6;
 	char addr_str[INET6_ADDRSTRLEN];
 
@@ -980,6 +979,15 @@ static void ipv6_icmp_handle_nd_adv(struct ipv6_context *context)
 	/* Should we qualify for only our host's multicast and our
 	   link_local_multicast?? */
 	ILOG_DEBUG("IPv6: Handle nd adv");
+
+	/*  A neighbor advertisement must at least carry the fixed ND
+	 *  header, the ICMPv6 header and the target address */
+	if (plen < ICMPV6_NEIGHADV_MIN_LENGTH) {
+		ILOG_DEBUG("IPv6: ND advertisement payload too short (%u)",
+			   plen);
+		return;
+	}
+
 	if ((ipv6_is_it_our_address(context, &ipv6->ipv6_dst) == TRUE) ||
 	    (memcmp((char *)&context->link_local_multi,
 		    (char *)&ipv6->ipv6_dst, sizeof(struct ipv6_addr)) == 0) ||
@@ -987,14 +995,20 @@ static void ipv6_icmp_handle_nd_adv(struct ipv6_context *context)
 		    (char *)&ipv6->ipv6_dst, sizeof(struct ipv6_addr)) == 0)) {
 		/*
 		 * This is an ARP reply for our addresses. Let's update the
-		 * ARP table.
+		 * ARP table with the target link layer address option, the
+		 * option is authoritative for the MAC address of the
+		 * target.  Learning from the ethernet source address of an
+		 * unsolicited advertisement instead would let any
+		 * neighbor spoof arbitrary address mappings.
+		 *
+		 * The link layer option is only dereferenced when the
+		 * payload is long enough to hold it, a valid advertisement
+		 * may end right behind the target address without any
+		 * options.
 		 */
-		ipv6_update_arp_table(context, &ipv6->ipv6_src,
-				      &eth->src_mac);
-
-		/* Now check for the target address option and update that as
-		   well */
-		if (link_opt->hdr.type == IPV6_ICMP_OPTION_TAR_ADDR) {
+		if (plen >= ICMPV6_NEIGHADV_MIN_LENGTH +
+			   sizeof(struct icmpv6_opt_link_addr) &&
+		    link_opt->hdr.type == IPV6_ICMP_OPTION_TAR_ADDR) {
 			tar_addr6 = (struct ipv6_addr *)((u8_t *)icmp +
 				    sizeof(struct icmpv6_hdr));
 			ILOG_DEBUG("IPV6: Target MAC %02x:%02x:%02x:%02x:%02x:%02x",
@@ -1022,11 +1036,20 @@ static void ipv6_icmp_handle_nd_sol(struct ipv6_context *context)
 	struct icmpv6_opt_link_addr *link_opt =
 			(struct icmpv6_opt_link_addr *)((u8_t *)icmp +
 			sizeof(struct icmpv6_hdr) + sizeof(struct ipv6_addr));
+	u16_t plen = HOST_TO_NET16(ipv6->ipv6_plen);
 	int icmpv6_opt_len = 0;
 	struct ipv6_addr tmp;
 	struct ipv6_addr *longest_match_addr, *tar_addr6;
 
 	ILOG_DEBUG("IPv6: Handle nd sol");
+
+	/*  A neighbor solicitation must at least carry the fixed ND
+	 *  header, the ICMPv6 header and the target address */
+	if (plen < ICMPV6_NEIGHSOL_MIN_LENGTH) {
+		ILOG_DEBUG("IPv6: ND solicitation payload too short (%u)",
+			   plen);
+		return;
+	}
 
 	if ((memcmp((char *)&context->mac_addr,
 		    (char *)&eth->dest_mac, sizeof(struct mac_address)) != 0) &&
@@ -1062,8 +1085,14 @@ static void ipv6_icmp_handle_nd_sol(struct ipv6_context *context)
 
 	/* Examine the Neighbor Solicitation ICMPv6 target address field.
 	   If target address exist, use that to find best match src address
-	   for the reply */
-	if (link_opt->hdr.type == IPV6_ICMP_OPTION_SRC_ADDR) {
+	   for the reply.
+
+	   The link layer option is only dereferenced when the payload is
+	   long enough to hold it, a valid solicitation may end right
+	   behind the target address without any options. */
+	if (plen >= ICMPV6_NEIGHSOL_MIN_LENGTH +
+		   sizeof(struct icmpv6_opt_link_addr) &&
+	    link_opt->hdr.type == IPV6_ICMP_OPTION_SRC_ADDR) {
 		tar_addr6 = (struct ipv6_addr *)((u8_t *)icmp +
 						 sizeof(struct icmpv6_hdr));
 		if (ipv6_is_it_our_link_local_address(context, tar_addr6)
