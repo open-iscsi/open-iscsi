@@ -4,7 +4,7 @@ Documentation=man:iscsid(8) @ISCSIUIO_MAN@man:iscsiadm(8)
 DefaultDependencies=no
 After=network-online.target @ISCSIUIO_SERVICE@iscsi-init.service
 Before=remote-fs-pre.target
-Wants=remote-fs-pre.target
+Wants=remote-fs-pre.target iscsi.service
 Requires=iscsi-init.service
 
 [Service]
