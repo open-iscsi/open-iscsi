@@ -515,12 +515,23 @@ static void dhcpv6_parse_vendor_option(struct dhcpv6_context *context,
 	int i;
 	u8_t *data;
 
-	for (i = 0; i < len; i += opt_len + sizeof(struct dhcpv6_opt_hdr)) {
+	for (i = 0; i + (int)sizeof(struct dhcpv6_opt_hdr) <= len;
+	     i += opt_len + sizeof(struct dhcpv6_opt_hdr)) {
 		opt = (struct dhcpv6_option *)((u8_t *)option + i);
 		type = HOST_TO_NET16(opt->hdr.type);
 		opt_len = HOST_TO_NET16(opt->hdr.length);
 		data = &opt->type.data[0];
-		data_len = strlen((char *)data);
+
+		/*  The sub-option data must fit within the vendor
+		 *  option, a longer declared length would make the
+		 *  parser read past the received message */
+		if (i + (int)sizeof(struct dhcpv6_opt_hdr) + opt_len > len) {
+			ILOG_WARN("DHCPv6: vendor sub-option %d length %d exceeds remaining %d bytes",
+				  type, opt_len,
+				  len - i -
+				  (int)sizeof(struct dhcpv6_opt_hdr));
+			break;
+		}
 
 		switch (type) {
 		case 201:
@@ -532,10 +543,20 @@ static void dhcpv6_parse_vendor_option(struct dhcpv6_context *context,
 			break;
 
 		case 203:
-			if (data_len > ISCSI_MAX_ISCSI_NAME_LENGTH)
-				data_len = ISCSI_MAX_ISCSI_NAME_LENGTH;
-			data[data_len] = '\0';
-			strcpy(context->initiatorName, (char *)data);
+			/*  iSCSI initiator name, a string within the
+			 *  option data.  There is no guarantee that it
+			 *  is NUL terminated, so bound the length
+			 *  search by the declared option length instead
+			 *  of walking the heap, and never write back
+			 *  into the received packet */
+			data_len = strnlen((char *)data, opt_len);
+			if (data_len > ISCSI_MAX_ISCSI_NAME_LENGTH - 1) {
+				ILOG_WARN("DHCPv6: iSCSI initiator name truncated to %d bytes",
+					  ISCSI_MAX_ISCSI_NAME_LENGTH - 1);
+				data_len = ISCSI_MAX_ISCSI_NAME_LENGTH - 1;
+			}
+			memcpy(context->initiatorName, data, data_len);
+			context->initiatorName[data_len] = '\0';
 			break;
 
 		default:
