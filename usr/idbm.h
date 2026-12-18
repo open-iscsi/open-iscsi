@@ -125,6 +125,9 @@ extern int idbm_for_each_isns_drec(void *data, idbm_drec_op_fn *fn);
 extern int idbm_init(idbm_get_config_file_fn *fn);
 
 extern void idbm_node_setup_from_conf(node_rec_t *rec);
+extern void idbm_format_chap_algs(struct iscsi_session *session, char *buf,
+				  size_t len);
+extern int idbm_parse_chap_algs(struct iscsi_auth_config *auth, char *value);
 extern void idbm_terminate(void);
 extern int idbm_print_node_info(void *data, node_rec_t *rec);
 extern int idbm_print_node_flat(void *data, node_rec_t *rec);

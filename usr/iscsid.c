@@ -105,12 +105,14 @@ Open-iSCSI initiator daemon.\n\
 	exit(status);
 }
 
-static void
+/* Return true if sysfs supplied the CHAP algorithm list. */
+static bool
 setup_rec_from_negotiated_values(node_rec_t *rec, struct session_info *info)
 {
 	struct iscsi_session_operational_config session_conf;
 	struct iscsi_conn_operational_config conn_conf;
 	struct iscsi_auth_config auth_conf;
+	bool have_chap_algs;
 
 	idbm_node_setup_from_conf(rec);
 	strlcpy(rec->name, info->targetname, TARGET_NAME_MAXLEN);
@@ -121,6 +123,12 @@ setup_rec_from_negotiated_values(node_rec_t *rec, struct session_info *info)
 	iscsi_sysfs_get_negotiated_session_conf(info->sid, &session_conf);
 	iscsi_sysfs_get_negotiated_conn_conf(info->sid, &conn_conf);
 	iscsi_sysfs_get_auth_conf(info->sid, &auth_conf);
+
+	/* Older kernels don't expose the session's CHAP algorithm list. */
+	have_chap_algs = auth_conf.chap_algs[0] != ~0U;
+	if (have_chap_algs)
+		memcpy(rec->session.auth.chap_algs, auth_conf.chap_algs,
+		       sizeof(auth_conf.chap_algs));
 
 	if (strlen(auth_conf.username))
 		strcpy(rec->session.auth.username, auth_conf.username);
@@ -187,6 +195,8 @@ setup_rec_from_negotiated_values(node_rec_t *rec, struct session_info *info)
 		else
 			rec->session.iscsi.InitialR2T = 1;
 	}
+
+	return have_chap_algs;
 }
 
 static int sync_session(__attribute__((unused))void *data,
@@ -247,6 +257,8 @@ static int sync_session(__attribute__((unused))void *data,
 		setup_rec_from_negotiated_values(&rec, info);
 		iface_copy(&rec.iface, &info->iface);
 	} else {
+		bool have_sysfs_chap_algs;
+
 		/*
 		 * we have a valid record and iface so lets merge
 		 * the values from them and sysfs to try and get
@@ -257,7 +269,20 @@ static int sync_session(__attribute__((unused))void *data,
 		 * and segment length values from the record.
 		 */
 		memset(&sysfsrec, 0, sizeof(node_rec_t));
-		setup_rec_from_negotiated_values(&sysfsrec, info);
+		have_sysfs_chap_algs = setup_rec_from_negotiated_values(&sysfsrec, info);
+
+		/*
+		 * CHAP algs were not always set in the kernel so we use
+		 * the following order:
+		 * 1. Kernel values from sysfs.
+		 * 2. record values.
+		 * 3. iscsid.conf
+		 */
+		if (!have_sysfs_chap_algs && rec.session.auth.chap_algs[0] != ~0U)
+			memcpy(sysfsrec.session.auth.chap_algs,
+			       rec.session.auth.chap_algs,
+			       sizeof(rec.session.auth.chap_algs));
+
 		/*
 		 * target, portal and iface values have to be the same
 		 * or we would not have found the record, so just copy

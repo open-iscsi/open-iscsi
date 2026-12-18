@@ -336,12 +336,12 @@ int iscsi_host_set_params(struct iscsi_session *session)
 static inline void iscsi_session_clear_param(struct iscsi_session *session,
 					     int param)
 {
-	session->param_mask &= ~(1ULL << param);
+	session->param_enabled[param] = false;
 }
 
 void iscsi_session_init_params(struct iscsi_session *session)
 {
-	session->param_mask = ~0ULL;
+	memset(session->param_enabled, 1, sizeof(session->param_enabled));
 	if (!(session->t->caps & CAP_MULTI_R2T))
 		iscsi_session_clear_param(session, ISCSI_PARAM_MAX_R2T);
 	if (!(session->t->caps & CAP_HDRDGST))
@@ -457,7 +457,7 @@ int iscsi_session_set_neg_params(struct iscsi_conn *conn)
 		if (conn->id != 0 && !conntbl[i].conn_only)
 			continue;
 
-		if (!(session->param_mask & (1ULL << conntbl[i].param)))
+		if (!session->param_enabled[conntbl[i].param])
 			continue;
 
 		rc = ipc->set_param(session->t->handle, session->id,
@@ -478,11 +478,12 @@ int iscsi_session_set_neg_params(struct iscsi_conn *conn)
 	return 0;
 }
 
-#define MAX_SESSION_PARAMS 20
+#define MAX_SESSION_PARAMS 21
 
 int iscsi_session_set_params(struct iscsi_conn *conn)
 {
 	struct iscsi_session *session = conn->session;
+	char chap_algs[VALUE_MAXVAL];
 	int i, rc;
 	struct connparam {
 		int param;
@@ -528,6 +529,11 @@ int iscsi_session_set_params(struct iscsi_conn *conn)
 		}, {
 			.param = ISCSI_PARAM_PASSWORD_IN,
 			.value = session->password_in,
+			.type = ISCSI_STRING,
+			.conn_only = 0,
+		}, {
+			.param = ISCSI_PARAM_CHAP_ALGS,
+			.value = chap_algs,
 			.type = ISCSI_STRING,
 			.conn_only = 0,
 		}, {
@@ -593,6 +599,7 @@ int iscsi_session_set_params(struct iscsi_conn *conn)
 		},
 	};
 
+	idbm_format_chap_algs(session, chap_algs, sizeof(chap_algs));
 	iscsi_session_init_params(session);
 
 	/* some llds will send nops internally */
@@ -606,7 +613,7 @@ int iscsi_session_set_params(struct iscsi_conn *conn)
 		if (conn->id != 0 && !conntbl[i].conn_only)
 			continue;
 
-		if (!(session->param_mask & (1ULL << conntbl[i].param)))
+		if (!session->param_enabled[conntbl[i].param])
 			continue;
 
 		rc = ipc->set_param(session->t->handle, session->id,

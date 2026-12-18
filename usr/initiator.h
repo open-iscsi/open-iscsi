@@ -292,7 +292,7 @@ typedef struct iscsi_session {
 	int password_in_length;
 	unsigned int chap_algs[AUTH_CHAP_ALG_MAX_COUNT];
 	iscsi_conn_t conn[ISCSI_CONN_MAX];
-	uint64_t param_mask;
+	bool param_enabled[ISCSI_PARAM_MAX];
 
 	/* connection reopens during recovery */
 	int reopen_cnt;

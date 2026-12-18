@@ -174,6 +174,7 @@ static int read_transports(void)
 /* caller must check lengths */
 void iscsi_sysfs_get_auth_conf(int sid, struct iscsi_auth_config *conf)
 {
+	char chap_algs[VALUE_MAXVAL];
 	char id[NAME_SIZE];
 
 	memset(conf, 0, sizeof(*conf));
@@ -193,6 +194,16 @@ void iscsi_sysfs_get_auth_conf(int sid, struct iscsi_auth_config *conf)
 		      (char *)conf->password_in, sizeof(conf->password_in));
 	if (strlen((char *)conf->password_in))
 		conf->password_in_length = strlen((char *)conf->password_in);
+
+	memset(conf->chap_algs, ~0, sizeof(conf->chap_algs));
+	if (!sysfs_get_str(id, ISCSI_SESSION_SUBSYS, "chap_algs", chap_algs,
+			   sizeof(chap_algs)) && strlen(chap_algs)) {
+		if (idbm_parse_chap_algs(conf, chap_algs)) {
+			log_warning("Could not parse CHAP algorithms %s for %s",
+				    chap_algs, id);
+			memset(conf->chap_algs, ~0, sizeof(conf->chap_algs));
+		}
+	}
 }
 
 /* called must check for -1=invalid value */

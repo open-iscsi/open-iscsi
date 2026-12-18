@@ -211,6 +211,26 @@ static struct int_list_tbl {
 #endif
 };
 
+void idbm_format_chap_algs(struct iscsi_session *session, char *buf, size_t len)
+{
+	recinfo_t info[1];
+	int num = 0;
+
+	__recinfo_int_list(SESSION_CHAP_ALGS, info, session, chap_algs,
+			   IDBM_SHOW, chap_algs, num, 1);
+	strlcpy(buf, info[0].value, len);
+}
+
+int idbm_parse_chap_algs(struct iscsi_auth_config *auth, char *value)
+{
+	recinfo_t info[1];
+	int num = 0;
+
+	__recinfo_int_list(SESSION_CHAP_ALGS, info, auth, chap_algs,
+			   IDBM_SHOW, chap_algs, num, 1);
+	return idbm_rec_update_param(info, info[0].name, value, 0);
+}
+
 static int idbm_remove_disc_to_node_link(node_rec_t *rec, char *portal);
 
 static void
