@@ -724,7 +724,9 @@ static void iscsi_login_eh(struct iscsi_conn *conn, struct queue_task *qtask,
 			    !iscsi_retry_initial_login(conn))
 				session_conn_shutdown(conn, qtask, err);
 			else {
-				stop_flag = (session->id < INVALID_SESSION_ID) ? STOP_CONN_TERM : 0;
+				if (session->id != INVALID_SESSION_ID)
+					stop_flag = STOP_CONN_RECOVER;
+
 				conn_debug(6, conn, "connection %p socket_fd: %d stop_flag: %d\n",
 					  conn, conn->socket_fd, stop_flag);
 				session_conn_reopen(conn, qtask, stop_flag);
